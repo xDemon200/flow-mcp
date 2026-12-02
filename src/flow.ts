@@ -1137,8 +1137,13 @@ export async function runGeneration(job: Job): Promise<string[]> {
   const s = job.params;
 
   await ensureProjectGrid(page);
+  const sideClose = page.locator("button", { hasText: "right_panel_close" });
+  if (await sideClose.isVisible().catch(() => false)) {
+    await sideClose.click();
+    await pause(page, 600);
+  }
   const agent = agentToggle(page);
-  if ((await agent.getAttribute("aria-pressed")) === "true") await agent.click();
+  if ((await agent.getAttribute("aria-pressed", { timeout: 2000 }).catch(() => null)) === "true") await agent.click();
   const clear = page.getByRole("button", { name: "Clear prompt" });
   if (await clear.isVisible().catch(() => false)) await clear.click();
 
