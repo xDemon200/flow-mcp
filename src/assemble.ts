@@ -247,11 +247,22 @@ function defaultClips(dir: string): string[] {
     .map((x) => join(dir, x.f));
 }
 
-// Pulls the spoken track out of a generated clip so Flow's voices can be used as narration.
-export async function extractAudio(video: string, target: string): Promise<{ output: string; duration: number }> {
-  await run(FFMPEG, ["-y", "-i", video, "-vn", "-af", "highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=5:release=120,loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-ac", "2", target]);
-  const { stdout } = await run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", target]);
-  return { output: target, duration: Number(stdout.trim()) };
+export async function extractFrame(video: string, mode: "first" | "last" | number): Promise<string> {
+  const base = video.replace(/\.\w+$/, "");
+  const out = mode === "last" ? `${base}-lastframe.jpg` : mode === "first" ? `${base}-firstframe.jpg` : `${base}-frame-${mode.toFixed(2)}s.jpg`;
+  const args =
+    mode === "last"
+      ? ["-y", "-sseof", "-0.2", "-i", video, "-update", "1", "-q:v", "2", out]
+      : mode === "first"
+        ? ["-y", "-i", video, "-frames:v", "1", "-q:v", "2", out]
+        : ["-y", "-ss", mode.toFixed(3), "-i", video, "-frames:v", "1", "-q:v", "2", out];
+  try {
+    await run(FFMPEG, args);
+  } catch (err) {
+    const reason = (err as NodeJS.ErrnoException).code === "ENOENT" ? `ffmpeg is not installed (${FFMPEG_HINT})` : String(err);
+    throw new Error(`Extracting a clip frame requires ffmpeg: ${reason}`);
+  }
+  return out;
 }
 
 export interface VoiceLine {

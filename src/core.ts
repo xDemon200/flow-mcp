@@ -2,10 +2,9 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { assemble, voiceTrack } from "./assemble.js";
+import { assemble, extractFrame, voiceTrack } from "./assemble.js";
 import { GEMINI_VOICES, geminiKey, saveGeminiKey, speakWithGemini } from "./gemini.js";
 import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithKokoro } from "./kokoro.js";
-import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
 import { presenter } from "./presenter.js";
 import { characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runGeneration } from "./flow.js";
@@ -462,25 +461,6 @@ export interface Core {
   caption_setup(): Promise<unknown>;
 }
 
-// Flow's own voices: still offered when giving a character a voice, but narration no longer goes through Flow.
-export const VOICES = [
-  { name: "Achernar", description: "female, soft, high pitch" },
-  { name: "Achird", description: "male, friendly, mid pitch" },
-  { name: "Algenib", description: "male, gravelly, low pitch" },
-  { name: "Algieba", description: "male, easy-going, mid-low pitch" },
-  { name: "Alnilam", description: "male, firm, mid-low pitch" },
-  { name: "Aoede", description: "female, breezy, mid pitch" },
-  { name: "Autonoe", description: "female, bright, mid pitch" },
-  { name: "Callirrhoe", description: "female, easy-going, mid pitch" },
-  { name: "Charon", description: "male, informative, lower pitch" },
-  { name: "Despina", description: "female, smooth, mid pitch" },
-  { name: "Enceladus", description: "male, breathy, lower pitch" },
-  { name: "Erinome", description: "female, clear, mid pitch" },
-  { name: "Fenrir", description: "male, excitable, younger pitch" },
-  { name: "Gacrux", description: "female, mature, mid pitch" },
-  { name: "Iapetus", description: "male, clear, mid-low pitch" },
-];
-
 const BUSY = "A generation is running in the Flow tab. Wait for it to finish (flow_wait), then retry.";
 
 export class LocalCore implements Core {
@@ -491,19 +471,15 @@ export class LocalCore implements Core {
       if (!still) throw new Error(`reference_previous: the previous scene (${reference_from}) produced no image.`);
       job.params.reference_images = [still, ...(job.params.reference_images ?? [])].slice(0, 3);
     }
-    // A clip given as the first frame means "carry on from where it ends", so a clip made in an earlier call can be
-    // continued after the user has looked at it.
     const ff = job.params.first_frame;
     if (ff && !ff.startsWith("asset:") && /\.(mp4|webm|mov)$/i.test(ff))
-      job.params.first_frame = job.params.first_frame_at !== undefined ? await extractFrameAt(ff, job.params.first_frame_at) : await extractLastFrame(ff);
-    // And a clip given as the last frame means "end where it begins": with both, a middle clip can be redone without
-    // touching the clips on either side.
+      job.params.first_frame = await extractFrame(ff, job.params.first_frame_at ?? "last");
     const lf = job.params.last_frame;
-    if (lf && !lf.startsWith("asset:") && /\.(mp4|webm|mov)$/i.test(lf)) job.params.last_frame = await extractFirstFrame(lf);
+    if (lf && !lf.startsWith("asset:") && /\.(mp4|webm|mov)$/i.test(lf)) job.params.last_frame = await extractFrame(lf, "first");
     if (chain_from) {
       const clip = this.queue.get(chain_from)?.files.find((f) => /\.(mp4|webm|mov)$/i.test(f));
       if (!clip) throw new Error(`chain_previous: the previous scene (${chain_from}) produced no video, so this scene was skipped.`);
-      job.params.first_frame = await extractLastFrame(clip);
+      job.params.first_frame = await extractFrame(clip, "last");
     }
     if (job.params.continue_from) return runContinue(job);
     if (job.params.agent_scenes) return runAgentBatch(job);
