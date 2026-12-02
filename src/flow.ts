@@ -415,7 +415,18 @@ async function closeSettings(page: Page): Promise<void> {
   if (await popover.count()) await page.getByRole("button", { name: "Settings trigger" }).click({ timeout: 5000 }).catch(() => undefined);
 }
 
+let lastComposerKey = "";
+let lastComposerCredits = 0;
+
+function composerKey(url: string, s: Job["params"]): string {
+  return JSON.stringify([url.split("?")[0], s.type, s.model ?? "", s.aspect_ratio ?? "", s.duration ?? "", s.resolution ?? "", s.variants ?? 1]);
+}
+
 async function applySettings(page: Page, job: Job): Promise<number> {
+  const key = composerKey(page.url(), job.params);
+  if (key === lastComposerKey && (await settingsTrigger(page).isVisible().catch(() => false))) {
+    return lastComposerCredits;
+  }
   const s = job.params;
   const framesMode = Boolean(s.first_frame || s.last_frame);
   await openSettings(page);
@@ -433,6 +444,8 @@ async function applySettings(page: Page, job: Job): Promise<number> {
   const cost = Number(costText.match(/\d+/)?.[0] ?? NaN);
   await closeSettings(page);
   if (Number.isNaN(cost)) throw new Error(`Could not read the credit cost from Flow ("${costText}").`);
+  lastComposerKey = key;
+  lastComposerCredits = cost;
   return cost;
 }
 
@@ -501,6 +514,13 @@ export async function attachAsset(page: Page, opener: Locator, assetName: string
   }
   await list.waitFor({ state: "visible", timeout: 10_000 });
   let option = optionByName(list, assetName);
+  if (!(await option.isVisible().catch(() => false))) {
+    for (let s = 0; s < 6; s++) {
+      await list.evaluate((el) => { el.scrollTop += 400; }).catch(() => {});
+      await pause(page, 250);
+      if (await option.isVisible().catch(() => false)) break;
+    }
+  }
   // Voices, characters and avatars live behind their own tabs, so look there when "All" does not have it.
   if (!(await option.isVisible().catch(() => false))) {
     for (const tab of ["Voices", "Characters", "Avatars", "Uploads"]) {
@@ -1137,6 +1157,10 @@ export async function runGeneration(job: Job): Promise<string[]> {
   const s = job.params;
 
   await ensureProjectGrid(page);
+  const consentBtn = page.getByRole("button", { name: "I agree" });
+  if (await consentBtn.isVisible({ timeout: 500 }).catch(() => false)) {
+    throw new Error("Flow is showing the one-time 'I agree' upload consent dialog in Brave. Click 'I agree' in the Flow window and retry.");
+  }
   const sideClose = page.locator("button", { hasText: "right_panel_close" });
   if (await sideClose.isVisible().catch(() => false)) {
     await sideClose.click();
